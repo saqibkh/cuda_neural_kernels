@@ -1,0 +1,7 @@
+bin/
+build/
+__pycache__/
+.ipynb_checkpoints/
+*.o
+*.so
+*.a
