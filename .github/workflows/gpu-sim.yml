@@ -6,6 +6,8 @@ name: GPU Simulator
 # only (no timing), so it checks results, not performance.
 
 on:
+  push:
+    branches: [verify-gpu-sim]
   workflow_dispatch:
   pull_request:
     paths:
