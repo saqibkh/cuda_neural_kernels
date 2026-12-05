@@ -72,3 +72,8 @@ jobs:
           if grep -q " : FAIL" "$RUNNER_TEMP/out.txt"; then echo "a size failed"; exit 1; fi
           n=$(grep -c "^[0-9]*x[0-9]* : PASS" "$RUNNER_TEMP/out.txt")
           if [ "$n" -ne 5 ]; then echo "expected 5 PASS lines, got $n"; exit 1; fi
+          for k in naiveMatmulKernel:5 tiledMatmulKernel:10 biasAddKernel:5 reluKernel:5 fusedLinearReluKernel:5; do
+            name=${k%%:*}; want=${k##*:}
+            got=$(grep "^\[vgpu\]\[counters\]" "$RUNNER_TEMP/err.txt" | grep -c "$name")
+            if [ "$got" -ne "$want" ]; then echo "$name: expected $want simulated launches, got $got"; exit 1; fi
+          done
