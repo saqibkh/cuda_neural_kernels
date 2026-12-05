@@ -1,0 +1,72 @@
+name: GPU Simulator
+
+# Optional, non-required check. The hosted runners have no GPU, so this builds
+# the correctness test and runs it on a simulated NVIDIA H100
+# (https://github.com/pantheongpu/pantheonsim). The simulator is functional
+# only (no timing), so it checks results, not performance.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "kernels/**"
+      - "tests/**"
+      - "CMakeLists.txt"
+      - ".github/workflows/gpu-sim.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  correctness:
+    name: Correctness test (CUDA 13.0 and simulated H100)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+
+      - name: Set up the simulated GPU and CUDA toolkit
+        uses: pantheongpu/setup-pantheonsim@deff5781e8adfd83dec98dd5242dcbc96a564773 # v0.1.10
+        with:
+          gpu: nvidia/h100
+          cuda-toolkit: "13.0"
+
+      # 90-virtual embeds PTX only, which the simulator runs. The simulator
+      # needs a shared CUDA runtime.
+      - name: Configure
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CUDA_ARCHITECTURES=90-virtual \
+            -DCMAKE_CUDA_RUNTIME_LIBRARY=Shared
+
+      - name: Build
+        run: cmake --build build --target correctness -j3
+
+      - name: Test
+        timeout-minutes: 60
+        run: |
+          set +e
+          vgpu run --counters ./bin/correctness > "$RUNNER_TEMP/out.txt" 2> "$RUNNER_TEMP/err.txt" &
+          pid=$!
+          tail -n +1 -f "$RUNNER_TEMP/out.txt" &
+          tailpid=$!
+          wait "$pid"
+          rc=$?
+          sleep 1
+          kill "$tailpid" 2>/dev/null
+          echo "--- stderr ---"
+          cat "$RUNNER_TEMP/err.txt"
+          echo "exit code: $rc"
+          if [ "$rc" -ne 0 ]; then echo "correctness exited with $rc"; exit 1; fi
+          if grep -q "VirtualGPU error" "$RUNNER_TEMP/out.txt" "$RUNNER_TEMP/err.txt"; then echo "simulator error"; exit 1; fi
+          if grep -q " : FAIL" "$RUNNER_TEMP/out.txt"; then echo "a size failed"; exit 1; fi
+          n=$(grep -c "^[0-9]*x[0-9]* : PASS" "$RUNNER_TEMP/out.txt")
+          if [ "$n" -ne 5 ]; then echo "expected 5 PASS lines, got $n"; exit 1; fi
